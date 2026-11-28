@@ -2,9 +2,27 @@ import type { Context, MiddlewareHandler } from 'hono'
 
 export type StripeLicenseConfig = {
   baseUrl: string
+  fallbackBaseUrls?: string[]
   productId: string
   defaultCheckoutPlan?: string
   cacheTtlMs?: number
+}
+
+export type StripeProbeCandidate = {
+  baseUrl: string
+  ok: boolean
+  status?: number
+  latencyMs: number
+  error?: string
+}
+
+export type StripeProbeResult = {
+  ok: boolean
+  checkedAt: string
+  productId: string
+  activeBaseUrl?: string
+  error?: string
+  candidates: StripeProbeCandidate[]
 }
 
 export type LicenseVerifyResult =
@@ -37,6 +55,7 @@ export type StripeCheckoutUrls = {
 export type StripeLicenseClient = {
   readonly productId: string
   readonly baseUrl: string
+  readonly baseUrls: readonly string[]
   verify: (params: {
     licenseKey?: string
     instanceId?: string
@@ -51,6 +70,7 @@ export type StripeLicenseClient = {
     licenseKey?: string
     instanceId?: string
   }) => Promise<{ ok: boolean; deactivated?: boolean; code?: string; message?: string; httpStatus?: number }>
+  probe: () => Promise<StripeProbeResult>
   getCheckoutUrls: (options?: {
     planCode?: string
     email?: string
@@ -88,6 +108,14 @@ const LICENSE_ERROR_MESSAGES: Record<string, string> = {
 }
 
 export function formatLicenseErrorMessage(code: string, fallback?: string): string {
+  if (code === 'STRIPE_UNAVAILABLE') {
+    const base = LICENSE_ERROR_MESSAGES.STRIPE_UNAVAILABLE
+    const detail = fallback?.trim()
+    if (detail && detail !== base) {
+      return `${base}（${detail}）`
+    }
+    return base
+  }
   return LICENSE_ERROR_MESSAGES[code] ?? (fallback || '会员授权校验未通过')
 }
 
@@ -97,14 +125,73 @@ function createSignal(timeoutMs = 12_000): AbortSignal | undefined {
     : undefined
 }
 
+function parseBaseUrlList(values: Array<string | undefined>): string[] {
+  const seen = new Set<string>()
+  for (const raw of values) {
+    if (!raw) continue
+    for (const part of raw.split(',')) {
+      const trimmed = part.trim()
+      if (!trimmed) continue
+      try {
+        const parsed = new URL(trimmed)
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+          seen.add(parsed.origin + parsed.pathname.replace(/\/+$/, ''))
+        }
+      } catch {
+        // Skip invalid URLs
+      }
+    }
+  }
+  return Array.from(seen)
+}
+
+function describeFetchError(err: unknown, baseUrl: string): string {
+  const parts: string[] = []
+  if (err instanceof Error) {
+    if (err.name === 'TimeoutError' || /timeout|timed out/i.test(err.message)) {
+      parts.push('请求超时')
+    } else if (err.message && err.message !== 'fetch failed') {
+      parts.push(err.message)
+    }
+    const cause = (err as { cause?: unknown }).cause
+    if (cause && typeof cause === 'object') {
+      const c = cause as { code?: unknown; message?: unknown }
+      if (typeof c.code === 'string' && c.code) {
+        parts.push(c.code)
+      } else if (typeof c.message === 'string' && c.message) {
+        parts.push(c.message)
+      }
+    }
+  } else if (err !== undefined && err !== null) {
+    parts.push(String(err))
+  }
+
+  let summary = Array.from(new Set(parts.filter(Boolean))).join(': ') || '网络请求失败'
+  try {
+    if (/\.workers\.dev$/i.test(new URL(baseUrl).hostname) && !summary.includes('workers.dev')) {
+      summary += '；当前使用 *.workers.dev，国内服务端直连易被 DNS/TLS 阻断'
+    }
+  } catch {
+    // Ignore URL parse error
+  }
+  return summary
+}
+
+function delayMs(ms: number): Promise<void> {
+  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve()
+}
+
 export function createStripeLicenseClient(
   config: StripeLicenseConfig,
-  deps?: { fetcher?: typeof fetch; now?: () => number },
+  deps?: { fetcher?: typeof fetch; now?: () => number; retryDelayMs?: number },
 ): StripeLicenseClient {
-  const baseUrl = config.baseUrl.trim().replace(/\/+$/, '')
+  const baseUrls = parseBaseUrlList([config.baseUrl, ...(config.fallbackBaseUrls ?? [])])
+  const baseUrl = baseUrls[0] ?? config.baseUrl.trim().replace(/\/+$/, '')
+  const effectiveUrls = baseUrls.length > 0 ? baseUrls : [baseUrl]
   const productId = config.productId.trim()
   const fetcher = deps?.fetcher ?? fetch
   const now = deps?.now ?? (() => Date.now())
+  const retryDelayMs = deps?.retryDelayMs ?? (deps?.fetcher ? 0 : 200)
   const cacheTtlMs = config.cacheTtlMs ?? 60_000
   const verifyCache = new Map<string, { value: Extract<LicenseVerifyResult, { valid: true }>; expiresAt: number }>()
 
@@ -118,17 +205,95 @@ export function createStripeLicenseClient(
   }
 
   async function postJson<T>(path: string, body: Record<string, unknown>): Promise<{ status: number; data: T }> {
-    const res = await fetcher(`${baseUrl}${path}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: createSignal(),
-    })
-    const text = await res.text()
-    try {
-      return { status: res.status, data: JSON.parse(text) as T }
-    } catch {
-      throw new Error(`Stripe 授权服务响应格式异常 (HTTP ${res.status})`)
+    let lastError = '网络请求失败'
+
+    for (const candidateUrl of effectiveUrls) {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          const res = await fetcher(`${candidateUrl}${path}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            signal: createSignal(),
+          })
+          const text = await res.text()
+          let parsed: T | null = null
+          try {
+            parsed = JSON.parse(text) as T
+          } catch {
+            parsed = null
+          }
+
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            if (res.status < 500 || 'code' in parsed || 'valid' in parsed) {
+              return { status: res.status, data: parsed }
+            }
+          }
+
+          throw new Error(
+            parsed === null
+              ? `Stripe 授权服务返回 HTTP ${res.status} 非 JSON 响应`
+              : `Stripe 授权服务返回 HTTP ${res.status}`,
+          )
+        } catch (err) {
+          lastError = describeFetchError(err, candidateUrl)
+          if (attempt === 0) {
+            await delayMs(retryDelayMs)
+          }
+        }
+      }
+    }
+
+    throw new Error(lastError)
+  }
+
+  async function probe(): Promise<StripeProbeResult> {
+    const encodedId = encodeURIComponent(productId)
+    const candidates: StripeProbeCandidate[] = []
+
+    for (const candidateUrl of effectiveUrls) {
+      const startedAt = now()
+      const targetUrl = `${candidateUrl}/p/${encodedId}`
+      try {
+        let res = await fetcher(targetUrl, {
+          method: 'HEAD',
+          signal: createSignal(8_000),
+        })
+        if (res.status === 405 || res.status === 501) {
+          await res.body?.cancel()
+          res = await fetcher(targetUrl, {
+            method: 'GET',
+            signal: createSignal(8_000),
+          })
+        }
+        await res.body?.cancel()
+        const latencyMs = Math.max(0, now() - startedAt)
+        const ok = res.ok
+        candidates.push({
+          baseUrl: candidateUrl,
+          ok,
+          status: res.status,
+          latencyMs,
+          ...(ok ? {} : { error: `HTTP ${res.status}` }),
+        })
+      } catch (err) {
+        candidates.push({
+          baseUrl: candidateUrl,
+          ok: false,
+          latencyMs: Math.max(0, now() - startedAt),
+          error: describeFetchError(err, candidateUrl),
+        })
+      }
+    }
+
+    const healthy = candidates.find((item) => item.ok)
+    return {
+      ok: Boolean(healthy),
+      checkedAt: new Date(now()).toISOString(),
+      productId,
+      ...(healthy ? { activeBaseUrl: healthy.baseUrl } : {}),
+      ...(healthy ? {} : { error: candidates[0]?.error || '授权中心不可达' }),
+      candidates,
     }
   }
 
@@ -286,9 +451,11 @@ export function createStripeLicenseClient(
   return {
     productId,
     baseUrl,
+    baseUrls: effectiveUrls,
     verify,
     activate,
     deactivate,
+    probe,
     getCheckoutUrls,
   }
 }
@@ -433,10 +600,12 @@ export function createStripeEntitlementMiddleware<E extends { Bindings?: Record<
 
 export type StripeGateEnv = {
   STRIPE_LICENSE_URL?: string
+  STRIPE_LICENSE_FALLBACK_URLS?: string
   STRIPE_PRODUCT_ID?: string
   STRIPE_VIP_ENTITLEMENT?: string
   STRIPE_DEFAULT_PLAN?: string
   LICENSE_SERVER_URL?: string
+  LICENSE_FALLBACK_URLS?: string
   LICENSE_PRODUCT_ID?: string
   LICENSE_DEFAULT_PLAN?: string
   LICENSE_PRO_QNS?: string
@@ -447,6 +616,8 @@ export type StripeGateEnv = {
 export type ResolvedStripeGateConfig = {
   enabled: boolean
   baseUrl: string
+  fallbackBaseUrls: string[]
+  baseUrls: string[]
   productId: string
   defaultPlan: string
   requiredEntitlement: string
@@ -459,7 +630,10 @@ export type ResolvedStripeGateConfig = {
 const DEFAULT_PRO_QNS = ['112', '116', '120']
 
 export function parseStripeGateConfig(env?: StripeGateEnv): ResolvedStripeGateConfig {
-  const rawServer = (env?.STRIPE_LICENSE_URL ?? env?.LICENSE_SERVER_URL ?? '').trim()
+  const baseUrls = parseBaseUrlList([
+    env?.STRIPE_LICENSE_URL ?? env?.LICENSE_SERVER_URL,
+    env?.STRIPE_LICENSE_FALLBACK_URLS ?? env?.LICENSE_FALLBACK_URLS,
+  ])
   const productId = (env?.STRIPE_PRODUCT_ID ?? env?.LICENSE_PRODUCT_ID ?? '').trim()
   const defaultPlan = (env?.STRIPE_DEFAULT_PLAN ?? env?.LICENSE_DEFAULT_PLAN ?? '').trim()
   const requiredEntitlement = (env?.STRIPE_VIP_ENTITLEMENT ?? env?.LICENSE_REQUIRED_ENTITLEMENT ?? '').trim()
@@ -474,18 +648,8 @@ export function parseStripeGateConfig(env?: StripeGateEnv): ResolvedStripeGateCo
       : DEFAULT_PRO_QNS
   const proQns = new Set(proList)
 
-  let baseUrl = ''
-  if (rawServer) {
-    try {
-      const parsed = new URL(rawServer)
-      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-        baseUrl = parsed.origin + parsed.pathname.replace(/\/+$/, '')
-      }
-    } catch {
-      baseUrl = ''
-    }
-  }
-
+  const baseUrl = baseUrls[0] ?? ''
+  const fallbackBaseUrls = baseUrls.slice(1)
   const enabled = Boolean(baseUrl && productId)
   const encodedId = encodeURIComponent(productId)
   const landingUrl = enabled ? `${baseUrl}/p/${encodedId}` : ''
@@ -499,6 +663,8 @@ export function parseStripeGateConfig(env?: StripeGateEnv): ResolvedStripeGateCo
   return {
     enabled,
     baseUrl,
+    fallbackBaseUrls,
+    baseUrls,
     productId,
     defaultPlan,
     requiredEntitlement,

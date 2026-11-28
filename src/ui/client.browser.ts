@@ -222,8 +222,19 @@
         instanceName: (navigator.platform || 'Web Browser').slice(0, 60),
       }),
     })
-    if (!res.ok) throw new Error(`HTTP ${res.status} 请求未授权`)
-    return (await res.json()) as LicenseStatusResponse
+    let payload: LicenseStatusResponse | null = null
+    try {
+      payload = (await res.json()) as LicenseStatusResponse
+    } catch {
+      payload = null
+    }
+    if (!res.ok) {
+      throw new Error(payload?.error || `HTTP ${res.status} 请求失败`)
+    }
+    if (!payload) {
+      throw new Error('Stripe 授权接口返回非 JSON 响应')
+    }
+    return payload
   }
 
   async function activateAndPersistLicense(

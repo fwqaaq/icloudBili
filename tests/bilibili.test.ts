@@ -1222,4 +1222,143 @@ describe('HTTP endpoints', () => {
       await rm(tempDir, { recursive: true, force: true })
     }
   })
+
+  it('preserves Stripe diagnostic errors, retries transient failures, fails over to fallback URLs, and supports /api/health?probe=stripe', async () => {
+    let primaryActivateCalls = 0
+    let fallbackActivateCalls = 0
+    let probeCalls = 0
+
+    const fetcher: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      const method = (init?.method ?? 'GET').toUpperCase()
+
+      if (url === 'https://primary-blocked.workers.dev/v1/licenses/activate') {
+        primaryActivateCalls += 1
+        throw Object.assign(new TypeError('fetch failed'), {
+          cause: { code: 'ETIMEDOUT' },
+        })
+      }
+
+      if (url === 'https://backup.example.com/v1/licenses/activate') {
+        fallbackActivateCalls += 1
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, string>
+        if (body.licenseKey === 'BILI-FALLBACK-OK') {
+          return Response.json({
+            valid: true,
+            code: 'OK',
+            productId: 'icloud-bilibili-downloader',
+            planCode: 'pro-monthly',
+            entitlements: ['pro'],
+            status: 'active',
+            mode: 'payment',
+            email: 'u@example.com',
+            expiresAt: null,
+            cancelAtPeriodEnd: false,
+            activations: { used: 1, max: 3 },
+          })
+        }
+        return Response.json({
+          valid: false,
+          code: 'LICENSE_NOT_FOUND',
+          message: 'Not found',
+        })
+      }
+
+      if (url === 'https://html-502.example.com/v1/licenses/activate') {
+        return new Response('<html>Bad Gateway</html>', {
+          status: 502,
+          headers: { 'content-type': 'text/html' },
+        })
+      }
+
+      if (url === 'https://stripe-main.example.com/p/icloud-bilibili-downloader' && method === 'HEAD') {
+        probeCalls += 1
+        return new Response(null, { status: 200 })
+      }
+
+      return new Response('Not found', { status: 404 })
+    }
+
+    const app = createApp({ fetcher })
+
+    // 1. Failover succeeds cleanly when primary *.workers.dev times out
+    const failoverEnv = {
+      STRIPE_LICENSE_URL: 'https://primary-blocked.workers.dev',
+      STRIPE_LICENSE_FALLBACK_URLS: 'https://backup.example.com',
+      STRIPE_PRODUCT_ID: 'icloud-bilibili-downloader',
+    }
+    const okRes = await app.request(
+      'https://nas.example.com/api/license/activate',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ licenseKey: 'BILI-FALLBACK-OK', instanceId: 'dev-1' }),
+      },
+      failoverEnv,
+    )
+    assert.equal(okRes.status, 200)
+    const okJson = (await okRes.json()) as { ok: boolean; valid: boolean }
+    assert.equal(okJson.ok, true)
+    assert.equal(okJson.valid, true)
+    assert.equal(primaryActivateCalls, 2)
+    assert.equal(fallbackActivateCalls, 1)
+
+    // 2. Preserves exact upstream/network diagnostics on STRIPE_UNAVAILABLE
+    const blockedOnlyRes = await app.request(
+      'https://nas.example.com/api/license/activate?strict=1',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ licenseKey: 'BILI-ANY-KEY', instanceId: 'dev-1' }),
+      },
+      {
+        STRIPE_LICENSE_URL: 'https://primary-blocked.workers.dev',
+        STRIPE_PRODUCT_ID: 'icloud-bilibili-downloader',
+      },
+    )
+    assert.equal(blockedOnlyRes.status, 502)
+    const blockedJson = (await blockedOnlyRes.json()) as { code: string; error: string }
+    assert.equal(blockedJson.code, 'STRIPE_UNAVAILABLE')
+    assert.ok(blockedJson.error.includes('ETIMEDOUT'))
+    assert.ok(blockedJson.error.includes('workers.dev'))
+
+    const html502Res = await app.request(
+      'https://nas.example.com/api/license/activate?strict=1',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ licenseKey: 'BILI-ANY-KEY', instanceId: 'dev-1' }),
+      },
+      {
+        STRIPE_LICENSE_URL: 'https://html-502.example.com',
+        STRIPE_PRODUCT_ID: 'icloud-bilibili-downloader',
+      },
+    )
+    assert.equal(html502Res.status, 502)
+    const html502Json = (await html502Res.json()) as { code: string; error: string }
+    assert.equal(html502Json.code, 'STRIPE_UNAVAILABLE')
+    assert.ok(html502Json.error.includes('HTTP 502'))
+
+    // 3. /api/health?probe=stripe probes endpoint reachability without touching license slots
+    const probeRes = await app.request(
+      'https://nas.example.com/api/health?probe=stripe',
+      {},
+      {
+        STRIPE_LICENSE_URL: 'https://stripe-main.example.com',
+        STRIPE_PRODUCT_ID: 'icloud-bilibili-downloader',
+      },
+    )
+    assert.equal(probeRes.status, 200)
+    const probeJson = (await probeRes.json()) as {
+      stripeProbe: {
+        ok: boolean
+        activeBaseUrl?: string
+        candidates: Array<{ baseUrl: string; ok: boolean; status?: number }>
+      }
+    }
+    assert.equal(probeJson.stripeProbe.ok, true)
+    assert.equal(probeJson.stripeProbe.activeBaseUrl, 'https://stripe-main.example.com')
+    assert.equal(probeJson.stripeProbe.candidates[0]?.status, 200)
+    assert.equal(probeCalls, 1)
+  })
 })

@@ -165,7 +165,8 @@ pnpm test
 | `PUBLIC_BASE_URL` | 请求来源 Origin | 反向代理场景下的对外访问基地址（如 `https://your-domain.example`），用于拼接返回的代理链接。 |
 | `FFMPEG_PATH` | `ffmpeg` | `ffmpeg` 可执行文件路径（标准 Docker 镜像已内置；NAS 静态挂载场景可保持默认或指定自定义路径）。 |
 | `PROXY_SIGNING_SECRET` | 随机派生 / 回退口令 | HMAC-SHA256 代理票据签名密钥，用于绑定 `/api/proxy` 清晰度与时效，建议在多实例环境下显式设置。 |
-| `STRIPE_LICENSE_URL` | 空 | `stripe-v2` 授权中心基地址（如 `https://stripe.fwqaaq.workers.dev`），与 `STRIPE_PRODUCT_ID` 同时配置即开启会员挡板。 |
+| `STRIPE_LICENSE_URL` | 空 | `stripe-v2` 授权中心基地址（国内服务器建议绑定 Cloudflare 自定义域名，如 `https://stripe.example.com`，避免 `*.workers.dev` 被阻断），与 `STRIPE_PRODUCT_ID` 同时配置即开启会员挡板。 |
+| `STRIPE_LICENSE_FALLBACK_URLS` | 空 | 可选备用授权中心地址列表（逗号分隔多个 URL），当主地址超时或返回 `5xx` 时自动容灾切换。 |
 | `STRIPE_PRODUCT_ID` | 空 | 在 `stripe-v2` 后台注册的产品标识（如 `bdownloader`）。 |
 | `STRIPE_VIP_ENTITLEMENT` | 空 | 校验高画质所需套餐权益标识（如 `4k`；留空则仅校验有效且未过期的激活码）。 |
 | `STRIPE_DEFAULT_PLAN` | 空 | 可选默认结账套餐 Slug（留空时引导至产品落地页 `/p/:productId` 自选套餐）。 |
@@ -203,7 +204,7 @@ pnpm test
 | `GET /api/getreal` | 提取分享文案中的地址并还原 `b23.tv` / `bili2233.cn` 短链 | `bilibili`（必填）、`token` |
 | `GET /api/shortcut` | 供 Apple 快捷指令检查版本、动态地址与 `capabilities` 的 JSON（无需 `API_TOKEN`） | — |
 | `PUT /api/shortcut` | 热更新 [shortcut.json](shortcut.json)（仅 Node.js / Deno 运行时可用） | JSON Body、`X-Admin-Token` |
-| `GET /api/health` | 服务健康检查、能力标志（`dash4k` / `stripePaywall`）与端点清单 JSON | — |
+| `GET /api/health` | 服务健康检查、能力标志（`dash4k` / `stripePaywall`）与端点清单 JSON（支持 `?probe=stripe` 探测授权中心连通性） | — |
 
 > [!NOTE]
 > 当环境变量中设置了 `API_TOKEN` 时，除 `/api/health` 与 `/api/shortcut` 外的所有 `/api/*` 接口均需通过 `?token=<token>` 或请求头 `Authorization: Bearer <token>` 进行鉴权。

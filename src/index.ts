@@ -242,12 +242,13 @@ export function createApp(deps?: {
 
   function getStripeClient(gateConfig: ResolvedStripeGateConfig): StripeLicenseClient | null {
     if (!gateConfig.enabled) return null
-    const cacheKey = `${gateConfig.baseUrl}|${gateConfig.productId}|${gateConfig.defaultPlan}`
+    const cacheKey = `${gateConfig.baseUrls.join(',')}|${gateConfig.productId}|${gateConfig.defaultPlan}`
     let client = stripeClients.get(cacheKey)
     if (!client) {
       client = createStripeLicenseClient(
         {
           baseUrl: gateConfig.baseUrl,
+          fallbackBaseUrls: gateConfig.fallbackBaseUrls,
           productId: gateConfig.productId,
           defaultCheckoutPlan: gateConfig.defaultPlan || undefined,
         },
@@ -341,6 +342,9 @@ export function createApp(deps?: {
       checkoutPlanCode: gateConfig.defaultPlan || undefined,
     })
     if (!gate.allowed) {
+      if (gate.denial.code === 'STRIPE_UNAVAILABLE') {
+        console.error(`[stripe-guard] verify failed for ${gateConfig.baseUrl}: ${gate.denial.error}`)
+      }
       return { allowed: false as const, gateConfig, denial: gate.denial }
     }
     return { allowed: true as const, gateConfig, license: gate.result }
@@ -474,6 +478,21 @@ export function createApp(deps?: {
   app.get('/api/health', async (c) => {
     const gateConfig = parseStripeGateConfig(c.env)
     const dash4k = await hasDash4kCapability()
+    const probeParam = c.req.query('probe')
+    const shouldProbeStripe = probeParam === 'stripe' || probeParam === '1'
+    const stripeClient = shouldProbeStripe ? getStripeClient(gateConfig) : null
+    const stripeProbe = shouldProbeStripe
+      ? stripeClient
+        ? await stripeClient.probe()
+        : {
+            ok: false,
+            checkedAt: new Date(nowFn()).toISOString(),
+            productId: gateConfig.productId,
+            error: '当前服务未配置 Stripe 授权中心',
+            candidates: [],
+          }
+      : undefined
+
     return c.json({
       name: 'bdownloader',
       status: 'ok',
@@ -481,6 +500,7 @@ export function createApp(deps?: {
         dash4k,
         stripePaywall: gateConfig.enabled && gateConfig.proQns.size > 0,
       },
+      ...(stripeProbe ? { stripeProbe } : {}),
       endpoints: [
         '/api/download?bilibili=<url|share_text|bvid>&qn=80&p=1[&raw=file]',
         '/api/proxy?bilibili=<url|share_text|bvid>&qn=80&p=1[&inline=1]',
@@ -586,13 +606,17 @@ export function createApp(deps?: {
       return c.json({ ok: true, ...result }, 200)
     }
 
+    const error = formatLicenseErrorMessage(result.code, result.message)
+    if (result.code === 'STRIPE_UNAVAILABLE') {
+      console.error(`[stripe-guard] ${action} failed for ${gateConfig.baseUrl}: ${error}`)
+    }
     const status = result.code === 'STRIPE_UNAVAILABLE' ? 502 : (result.httpStatus ?? 402)
     return c.json(
       {
         ok: false,
         status,
         code: result.code,
-        error: formatLicenseErrorMessage(result.code, result.message),
+        error,
         checkoutUrl: gateConfig.landingUrl,
         directCheckoutUrl: gateConfig.directCheckoutUrl,
         portalUrl: gateConfig.portalUrl,

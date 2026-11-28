@@ -19,8 +19,10 @@ FFMPEG_PATH=
 # 可选代理签名密钥（用于防止未授权用户绕过 /api/download 直接构造 /api/proxy 下载 4K）
 PROXY_SIGNING_SECRET=
 
-# 可选 Stripe v2 授权中心配置（留空则关闭会员挡板；配置后 1080P+ / 1080P60 / 4K 将校验会员 License）
+# 可选 Stripe v2 授权中心配置（留空则关闭会员挡板；国内部署建议绑定自定义域名，避免 *.workers.dev 被阻断）
 STRIPE_LICENSE_URL=
+# 可选备用授权中心地址（逗号分隔多个 URL，主地址超时或 5xx 时自动容灾切换）
+# STRIPE_LICENSE_FALLBACK_URLS=
 STRIPE_PRODUCT_ID=
 STRIPE_VIP_ENTITLEMENT=4k
 STRIPE_DEFAULT_PLAN=
