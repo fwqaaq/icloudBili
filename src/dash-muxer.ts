@@ -59,6 +59,32 @@ export function parseByteRange(rangeHeader: string | null | undefined, totalSize
   return { kind: 'partial', start, end: Math.min(end, totalSize - 1) }
 }
 
+/** Whether a DASH video track is HEVC/H.265 and requires `-tag:v hvc1` for Apple AVFoundation playback. */
+export function isHevcDashTrack(
+  track: Pick<DashMediaTrack, 'codecid' | 'codecs'>,
+): boolean {
+  return track.codecid === 12 || /^(hev1|hvc1)\b/i.test(track.codecs.trim())
+}
+
+/** Build lossless ffmpeg remux arguments with `+faststart` and Apple-compatible `hvc1` tag when needed. */
+export function buildDashMuxFfmpegArgs(params: {
+  videoPath: string
+  audioPath?: string | null
+  outPath: string
+  video: Pick<DashMediaTrack, 'codecid' | 'codecs'>
+}): string[] {
+  const args = ['-y', '-i', params.videoPath]
+  if (params.audioPath) {
+    args.push('-i', params.audioPath, '-map', '0:v:0', '-map', '1:a:0')
+  }
+  args.push('-c', 'copy')
+  if (isHevcDashTrack(params.video)) {
+    args.push('-tag:v', 'hvc1')
+  }
+  args.push('-movflags', '+faststart', params.outPath)
+  return args
+}
+
 async function writeResponseToFile(res: Response, destPath: string): Promise<void> {
   if (!res.body) {
     throw new BiliError(502, '上游视频流响应体为空')
@@ -169,9 +195,12 @@ export function createNodeDashMuxer(options?: {
     try {
       await Promise.all(trackFetches)
 
-      const ffmpegArgs = input.audio
-        ? ['-y', '-i', videoPath, '-i', audioPath, '-map', '0:v:0', '-map', '1:a:0', '-c', 'copy', '-movflags', '+faststart', tmpOutPath]
-        : ['-y', '-i', videoPath, '-c', 'copy', '-movflags', '+faststart', tmpOutPath]
+      const ffmpegArgs = buildDashMuxFfmpegArgs({
+        videoPath,
+        audioPath: input.audio ? audioPath : null,
+        outPath: tmpOutPath,
+        video: input.video,
+      })
 
       await muxRunner(ffmpegPath, ffmpegArgs)
       await rename(tmpOutPath, finalPath)
@@ -200,7 +229,7 @@ export function createNodeDashMuxer(options?: {
     fetchCandidateStream: (candidates: string[]) => Promise<Response>,
   ): Promise<{ filePath: string; size: number }> {
     const audioId = input.audio?.id ?? 0
-    const cacheKey = `${input.videoKey}_${input.cid}_${input.quality}_${input.video.codecid}_${audioId}`
+    const cacheKey = `muxv2_${input.videoKey}_${input.cid}_${input.quality}_${input.video.codecid}_${audioId}`
 
     const cached = fileCache.get(cacheKey)
     if (cached && now() < cached.expiresAt) {

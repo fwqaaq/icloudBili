@@ -12,7 +12,12 @@ import {
   parseVideoTarget,
   selectBestDashTracks,
 } from '../src/bilibili.ts'
-import { createNodeDashMuxer, parseByteRange } from '../src/dash-muxer.ts'
+import {
+  buildDashMuxFfmpegArgs,
+  createNodeDashMuxer,
+  isHevcDashTrack,
+  parseByteRange,
+} from '../src/dash-muxer.ts'
 import { createApp } from '../src/index.ts'
 import { md5Hex } from '../src/md5.ts'
 import {
@@ -1103,7 +1108,7 @@ describe('HTTP endpoints', () => {
     assert.equal(json.status, 501)
     assert.match(json.error, /ffmpeg/)
 
-    // selectBestDashTracks prefers HEVC over AV1 for 4K and AVC over AV1 for 1080P60
+    // selectBestDashTracks prefers HEVC over AV1 for 4K, AVC over AV1 for 1080P60, and AAC over FLAC
     const selected4k = selectBestDashTracks(
       {
         video: [
@@ -1111,8 +1116,9 @@ describe('HTTP endpoints', () => {
           { id: 120, codecid: 12, bandwidth: 8888, baseUrl: 'https://cdn.bilivideo.com/hevc.m4s' },
         ],
         audio: [
-          { id: 30216, codecid: 0, bandwidth: 64000, baseUrl: 'https://cdn.bilivideo.com/a64.m4s' },
-          { id: 30280, codecid: 0, bandwidth: 192000, baseUrl: 'https://cdn.bilivideo.com/a192.m4s' },
+          { id: 30216, codecid: 0, codecs: 'mp4a.40.2', bandwidth: 64000, baseUrl: 'https://cdn.bilivideo.com/a64.m4s' },
+          { id: 30251, codecid: 0, codecs: 'fLaC', bandwidth: 999000, baseUrl: 'https://cdn.bilivideo.com/flac.m4s' },
+          { id: 30280, codecid: 0, codecs: 'mp4a.40.2', bandwidth: 192000, baseUrl: 'https://cdn.bilivideo.com/a192.m4s' },
         ],
       },
       '120',
@@ -1131,6 +1137,46 @@ describe('HTTP endpoints', () => {
       '116',
     )
     assert.equal(selected1080p60.video.codecid, 7)
+
+    // HEVC DASH remux adds `-tag:v hvc1` for QuickTime / Safari / iOS Photos; AVC does not
+    assert.equal(isHevcDashTrack({ codecid: 12, codecs: '' }), true)
+    assert.equal(isHevcDashTrack({ codecid: 0, codecs: 'hev1.1.6.L153.90' }), true)
+    assert.equal(isHevcDashTrack({ codecid: 7, codecs: 'avc1.640032' }), false)
+    assert.deepEqual(
+      buildDashMuxFfmpegArgs({
+        videoPath: '/tmp/v.m4s',
+        audioPath: '/tmp/a.m4s',
+        outPath: '/tmp/out.mp4',
+        video: { codecid: 12, codecs: 'hev1.1.6.L153.90' },
+      }),
+      [
+        '-y',
+        '-i',
+        '/tmp/v.m4s',
+        '-i',
+        '/tmp/a.m4s',
+        '-map',
+        '0:v:0',
+        '-map',
+        '1:a:0',
+        '-c',
+        'copy',
+        '-tag:v',
+        'hvc1',
+        '-movflags',
+        '+faststart',
+        '/tmp/out.mp4',
+      ],
+    )
+    assert.equal(
+      buildDashMuxFfmpegArgs({
+        videoPath: '/tmp/v.m4s',
+        audioPath: null,
+        outPath: '/tmp/out.mp4',
+        video: { codecid: 7, codecs: 'avc1.640032' },
+      }).includes('hvc1'),
+      false,
+    )
 
     // parseByteRange edge cases
     assert.deepEqual(parseByteRange(null, 100), { kind: 'full' })

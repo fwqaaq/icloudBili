@@ -285,7 +285,20 @@ export function selectBestDashTracks(
       candidates,
     })
   }
-  audioTracks.sort((a, b) => b.id - a.id || b.bandwidth - a.bandwidth)
+  const audioCodecRank = (track: Pick<DashMediaTrack, 'id' | 'codecs'>): number => {
+    const c = track.codecs.trim().toLowerCase()
+    if (c.startsWith('mp4a')) return 0
+    if (track.id === 30250 || track.id === 30251 || /^(flac|ec-3|ac-3)/.test(c)) {
+      return 1
+    }
+    return 0
+  }
+
+  audioTracks.sort((a, b) => {
+    const rankDiff = audioCodecRank(a) - audioCodecRank(b)
+    if (rankDiff !== 0) return rankDiff
+    return b.id - a.id || b.bandwidth - a.bandwidth
+  })
 
   return {
     video,
