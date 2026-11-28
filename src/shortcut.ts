@@ -40,9 +40,9 @@ export type ShortcutEnvOverrides = {
 export const DEFAULT_SHORTCUT_CONFIG: ShortcutConfig = {
   name: 'bilibili 视频下载',
   badgePrefix: '新版本',
-  version: '3.0.1',
-  build: 6,
-  updatedAt: '2026-11-28',
+  version: '3.0.2',
+  build: 7,
+  updatedAt: '2026-11-29',
   subtitle: '免费畅享 1080P，NAS 会员解锁真 4K DASH 混流与 Stripe 自动激活',
   icloudUrl: 'https://www.icloud.com/shortcuts/6baca692067a48ea98766d4fc81531d3',
   apiBaseUrl: '',
@@ -67,8 +67,8 @@ export const DEFAULT_SHORTCUT_CONFIG: ShortcutConfig = {
     },
   ],
   notes: [
+    '全面切换至 Cloudflare Tunnel 优选加速域名 https://bd.fwqaaq.com，容器仅回环监听更安全',
     '新增首页网页版 Bilibili 下载程序，共用同一 Stripe 会员授权与设备激活流程',
-    '修复含点号视频标题保存系统相册时丢失 .mp4 扩展名问题，并兼容字典空格格式的激活响应判定',
     '保留 NAS 端 4K DASH 无损混流、1080P60/1080P+ 及 shortcuts:// 一键激活设备',
   ],
   helpGuideUrl: '',
@@ -268,7 +268,7 @@ export function buildShortcutApiPayload(
     ...config,
     apiBaseUrl: cleanApiBase,
     changelog: config.notes.map((line, idx) => `${idx + 1}. ${line}`).join('\n'),
-    updatePageUrl: `${origin}/`,
+    updatePageUrl: `${cleanApiBase}/`,
     editable,
   }
 }

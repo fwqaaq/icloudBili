@@ -7,8 +7,11 @@ API_TOKEN=
 # 可选网页端更新管理口令（配置后可在网页「管理更新」中直接编辑保存 shortcut.json）
 ADMIN_TOKEN=
 
-# 可选对外访问基地址（反向代理场景下覆盖返回的 /api/proxy 链接域名，如 https://your-domain.example）
+# 可选对外访问基地址（Cloudflare Tunnel / 反向代理场景下固定返回的 /api/proxy 域名，如 https://bd.fwqaaq.com）
 PUBLIC_BASE_URL=
+
+# Docker 宿主机绑定地址（默认 127.0.0.1 仅本机 cloudflared 回源；若需局域网直连可设为 0.0.0.0）
+HOST_BIND=127.0.0.1
 
 # Docker 宿主机映射端口（默认 8787，端口冲突时可改为 8686）
 HOST_PORT=8787
@@ -19,7 +22,7 @@ FFMPEG_PATH=
 # 可选代理签名密钥（用于防止未授权用户绕过 /api/download 直接构造 /api/proxy 下载 4K）
 PROXY_SIGNING_SECRET=
 
-# 可选 Stripe v2 授权中心配置（留空则关闭会员挡板；国内部署建议绑定自定义域名，避免 *.workers.dev 被阻断）
+# 可选 Stripe v2 授权中心配置（留空则关闭会员挡板；国内部署建议绑定自定义域名如 https://stripe.fwqaaq.com，避免 *.workers.dev 被阻断）
 STRIPE_LICENSE_URL=
 # 可选备用授权中心地址（逗号分隔多个 URL，主地址超时或 5xx 时自动容灾切换）
 # STRIPE_LICENSE_FALLBACK_URLS=

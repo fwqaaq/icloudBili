@@ -12,9 +12,9 @@
 #include 'actions/math'
 #include 'actions/text'
 
-const currentVersion = "3.0.1"
-const currentBuild = 6
-const baseUrl = "http://nas.wzszz.top:8787"
+const currentVersion = "3.0.2"
+const currentBuild = 7
+const baseUrl = "https://bd.fwqaaq.com"
 
 // 0. 读取或生成当前设备的持久化唯一 ID（用于 Stripe 设备数控制）
 const devIdFile = getFile("bdownloader-device-id.txt", nil, false)

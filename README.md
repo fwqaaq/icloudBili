@@ -70,7 +70,7 @@ flowchart LR
 
 ### Docker Compose 部署（推荐国内网络）
 
-镜像基于 `node:24-alpine` 构建，直接运行 TypeScript 源码并内置 `/api/health` 健康检查，默认监听 `8787` 端口：
+镜像基于 `node:24-alpine` 构建，内置 `/api/health` 健康检查，默认仅回环绑定 `127.0.0.1:8787`（配合 NAS 上的 `cloudflared` Tunnel 对外暴露 `https://bd.fwqaaq.com`，避免公网裸端口暴露；若需局域网直连可在 `.env` 中设置 `HOST_BIND=0.0.0.0`）：
 
 ```bash
 cp .dev.vars.example .env
@@ -81,10 +81,10 @@ docker compose up -d --build
 
 ```bash
 curl -sG --data-urlencode "bilibili=https://www.bilibili.com/video/BV1q3yyzUEiD/" \
-  "http://localhost:8787/api/download"
+  "http://127.0.0.1:8787/api/download"
 ```
 
-如需从本机一键通过 SSH 增量同步代码到服务器 / NAS 并重建容器，可先配置本地部署文件（已加入 `.gitignore` 不会入库）再执行部署脚本：
+如需通过 Cloudflare Tunnel SSH（如 `~/.ssh/config` 中绑定 `ssh.fwqaaq.com` 的 `Host nas-cf`）从本机一键增量同步代码到 NAS 并重建容器，可先配置本地部署文件（已加入 `.gitignore` 不会入库）再执行部署脚本：
 
 ```bash
 cp .deploy.env.example .deploy.env
@@ -162,15 +162,15 @@ pnpm test
 | `SESSION` | 空 | Bilibili 登录 Cookie 中的 `SESSDATA` 值（普通账号支持 `1080P` 单流，大会员账号配合 NAS `ffmpeg` 支持 `4K` DASH）。 |
 | `API_TOKEN` | 空 | 接口访问令牌。配置后除 `/api/health` 与 `/api/shortcut` 外，请求均需携带 `?token=` 或 `Authorization: Bearer <token>`。 |
 | `ADMIN_TOKEN` | 空 | 网页端「管理更新」与 `PUT /api/shortcut` 的管理口令；未配置时若存在 `API_TOKEN` 则回退使用 `API_TOKEN`。 |
-| `PUBLIC_BASE_URL` | 请求来源 Origin | 反向代理场景下的对外访问基地址（如 `https://your-domain.example`），用于拼接返回的代理链接。 |
+| `PUBLIC_BASE_URL` | 请求来源 Origin | 反向代理 / Cloudflare Tunnel 场景下的对外访问基地址（如 `https://bd.fwqaaq.com`），用于拼接返回的代理链接；未显式设置时亦自动识别 `X-Forwarded-Proto` 与 `CF-Visitor`。 |
 | `FFMPEG_PATH` | `ffmpeg` | `ffmpeg` 可执行文件路径（标准 Docker 镜像已内置；NAS 静态挂载场景可保持默认或指定自定义路径）。 |
 | `PROXY_SIGNING_SECRET` | 随机派生 / 回退口令 | HMAC-SHA256 代理票据签名密钥，用于绑定 `/api/proxy` 清晰度与时效，建议在多实例环境下显式设置。 |
-| `STRIPE_LICENSE_URL` | 空 | `stripe-v2` 授权中心基地址（国内服务器建议绑定 Cloudflare 自定义域名，如 `https://stripe.example.com`，避免 `*.workers.dev` 被阻断），与 `STRIPE_PRODUCT_ID` 同时配置即开启会员挡板。 |
+| `STRIPE_LICENSE_URL` | 空 | `stripe-v2` 授权中心基地址（国内服务器建议绑定 Cloudflare 自定义域名，如 `https://stripe.fwqaaq.com`，避免 `*.workers.dev` 被阻断），与 `STRIPE_PRODUCT_ID` 同时配置即开启会员挡板。 |
 | `STRIPE_LICENSE_FALLBACK_URLS` | 空 | 可选备用授权中心地址列表（逗号分隔多个 URL），当主地址超时或返回 `5xx` 时自动容灾切换。 |
-| `STRIPE_PRODUCT_ID` | 空 | 在 `stripe-v2` 后台注册的产品标识（如 `bdownloader`）。 |
-| `STRIPE_VIP_ENTITLEMENT` | 空 | 校验高画质所需套餐权益标识（如 `4k`；留空则仅校验有效且未过期的激活码）。 |
+| `STRIPE_PRODUCT_ID` | 空 | 在 `stripe-v2` 后台注册的产品标识（如 `icloud-bilibili-downloader`）。 |
+| `STRIPE_VIP_ENTITLEMENT` | 空 | 校验高画质所需套餐权益标识（如 `pro`；留空则仅校验有效且未过期的激活码）。 |
 | `STRIPE_DEFAULT_PLAN` | 空 | 可选默认结账套餐 Slug（留空时引导至产品落地页 `/p/:productId` 自选套餐）。 |
-| `HOST_PORT` | `8787` | Docker Compose 宿主机映射端口。 |
+| `HOST_BIND` / `HOST_PORT` | `127.0.0.1` / `8787` | Docker Compose 宿主机监听地址与映射端口（默认仅绑定本机回环供 `cloudflared` 回源；局域网直连可设 `HOST_BIND=0.0.0.0`）。 |
 | `PORT` / `HOST` | `8787` / `0.0.0.0` | Node.js 默认同时读取 `PORT` 与 `HOST`；Deno 仅读取 `PORT`（默认 `8787`）。 |
 
 <details>

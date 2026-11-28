@@ -1,6 +1,6 @@
 {
   "name": "bdownloader",
-  "version": "3.0.1",
+  "version": "3.0.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -13,7 +13,7 @@
     "deploy:server": "bash scripts/deploy-server.sh",
     "typecheck": "node scripts/build.ts --assets-only && tsc --noEmit && tsc -p tsconfig.client.json --noEmit",
     "test": "node scripts/build.ts && node --test dist/tests/*.test.js",
-    "shortcut:build": "cherri shortcuts/bilibili.cherri -s=anyone -o=shortcuts/bilibili-downloader.shortcut"
+    "shortcut:build": "cherri shortcuts/bilibili.cherri --skip-sign && mv 'shortcuts/bilibili 视频下载_unsigned.shortcut' /tmp/bilibili_unsigned.shortcut && /usr/bin/shortcuts sign --mode anyone --input /tmp/bilibili_unsigned.shortcut --output /tmp/bilibili_signed.shortcut && cp /tmp/bilibili_signed.shortcut shortcuts/bilibili-downloader.shortcut && rm -f /tmp/bilibili_unsigned.shortcut /tmp/bilibili_signed.shortcut"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",

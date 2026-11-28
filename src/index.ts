@@ -105,6 +105,31 @@ function buildContentDisposition(
   return `${dispositionType}; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(utf8Name)}`
 }
 
+function extractForwardedProto(c: Context<AppEnv>): 'http' | 'https' | null {
+  const rawProto = c.req
+    .header('x-forwarded-proto')
+    ?.split(',')[0]
+    ?.trim()
+    ?.toLowerCase()
+  if (rawProto === 'http' || rawProto === 'https') {
+    return rawProto
+  }
+
+  const cfVisitor = c.req.header('cf-visitor')?.trim()
+  if (cfVisitor) {
+    try {
+      const parsed = JSON.parse(cfVisitor) as { scheme?: unknown }
+      if (parsed.scheme === 'http' || parsed.scheme === 'https') {
+        return parsed.scheme
+      }
+    } catch {
+      // Ignore malformed CF-Visitor header
+    }
+  }
+
+  return null
+}
+
 function resolvePublicOrigin(c: Context<AppEnv>): string {
   const requestUrl = new URL(c.req.url)
   const configured = c.env?.PUBLIC_BASE_URL?.trim()
@@ -120,18 +145,15 @@ function resolvePublicOrigin(c: Context<AppEnv>): string {
     .header('x-forwarded-host')
     ?.split(',')[0]
     ?.trim()
-  if (forwardedHost && !/[\s/@\\]/.test(forwardedHost)) {
-    const rawProto = c.req
-      .header('x-forwarded-proto')
-      ?.split(',')[0]
-      ?.trim()
-      ?.toLowerCase()
-    const proto =
-      rawProto === 'http' || rawProto === 'https'
-        ? rawProto
-        : requestUrl.protocol.replace(':', '')
+  const forwardedProto = extractForwardedProto(c)
+  const validForwardedHost =
+    forwardedHost && !/[\s/@\\]/.test(forwardedHost) ? forwardedHost : null
+
+  if (validForwardedHost || forwardedProto) {
+    const proto = forwardedProto ?? requestUrl.protocol.replace(':', '')
+    const host = validForwardedHost ?? requestUrl.host
     try {
-      return new URL(`${proto}://${forwardedHost}`).origin
+      return new URL(`${proto}://${host}`).origin
     } catch {
       // Ignore invalid forwarded host
     }

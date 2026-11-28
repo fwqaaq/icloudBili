@@ -70,7 +70,7 @@ done
 
 DEPLOY_HOST=""
 DEPLOY_USER=""
-DEPLOY_PORT="22"
+DEPLOY_PORT=""
 DEPLOY_SSH_KEY=""
 DEPLOY_DIR=""
 DEPLOY_COMPOSE_CMD=""
@@ -156,26 +156,28 @@ esac
 if [ "$CLI_SKIP_CHECK" = false ]; then
   log_info "运行本地构建、TypeScript 类型检查与单元测试..."
   if command -v pnpm >/dev/null 2>&1; then
-    pnpm run typecheck
-    pnpm test
+    NODE_OPTIONS="" pnpm run typecheck
+    NODE_OPTIONS="" pnpm test
   else
-    node scripts/build.ts
-    ./node_modules/.bin/tsc --noEmit
-    ./node_modules/.bin/tsc -p tsconfig.client.json --noEmit
-    node --test dist/tests/*.test.js
+    NODE_OPTIONS="" node scripts/build.ts
+    NODE_OPTIONS="" ./node_modules/.bin/tsc --noEmit
+    NODE_OPTIONS="" ./node_modules/.bin/tsc -p tsconfig.client.json --noEmit
+    NODE_OPTIONS="" node --test dist/tests/*.test.js
   fi
 else
   log_warn "已跳过本地类型检查与单元测试（--skip-check）"
   if [ -x "$ROOT_DIR/node_modules/.bin/tsc" ]; then
     log_info "构建服务端与前端产物（dist/）..."
-    node "$ROOT_DIR/scripts/build.ts"
+    NODE_OPTIONS="" node "$ROOT_DIR/scripts/build.ts"
   fi
 fi
 
 EXCLUDES=(
   ".git"
+  ".codegraph"
   "node_modules"
   ".tmp-client"
+  "tmp-demo"
   ".wrangler"
   ".env"
   ".env.*"
@@ -211,7 +213,7 @@ if is_true "$DEPLOY_SYNC_ENV" && [ ! -f "$LOCAL_ENV_PATH" ]; then
 fi
 
 if [ "$DRY_RUN" = true ]; then
-  log_info "[DRY-RUN] 目标主机: $SSH_TARGET (端口: ${DEPLOY_PORT:-22})"
+  log_info "[DRY-RUN] 目标主机: $SSH_TARGET (端口: ${DEPLOY_PORT:-默认})"
   log_info "[DRY-RUN] 远程目录: $DEPLOY_DIR"
   log_info "[DRY-RUN] 同步本地 .env: $DEPLOY_SYNC_ENV ($LOCAL_ENV_PATH)"
   log_info "[DRY-RUN] 保留远程 shortcut.json: $DEPLOY_KEEP_REMOTE_SHORTCUT"
@@ -225,7 +227,7 @@ SSH_OPTS=(
   -o "ControlMaster=auto"
   -o "ControlPersist=120"
   -o "ControlPath=$CONTROL_PATH"
-  -o "ConnectTimeout=10"
+  -o "ConnectTimeout=20"
   -o "ServerAliveInterval=15"
 )
 [ -n "$DEPLOY_PORT" ] && SSH_OPTS+=(-p "$DEPLOY_PORT")
@@ -348,12 +350,12 @@ $REMOTE_DEPLOY_SCRIPT
 EOF
 
 if [ -n "$DEPLOY_HEALTH_URL" ]; then
-  EXT_URL="${DEPLOY_HEALTH_URL%/}/api/health"
-  log_info "校验外部访问地址: $EXT_URL"
-  if ext_resp="$(curl -fsS --max-time 10 "$EXT_URL")"; then
+  EXT_URL="${DEPLOY_HEALTH_URL%/}/api/health?probe=stripe"
+  log_info "校验外部访问地址与 Stripe 连通性: $EXT_URL"
+  if ext_resp="$(curl -fsS --max-time 15 "$EXT_URL")"; then
     log_info "外部入口校验通过: $ext_resp"
   else
-    log_warn "外部地址校验失败，请检查反代或防火墙配置: $EXT_URL"
+    log_warn "外部地址校验失败，请检查 Cloudflare Tunnel 或本机代理直连规则: $EXT_URL"
   fi
 fi
 

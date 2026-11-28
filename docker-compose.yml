@@ -4,7 +4,7 @@ services:
     container_name: bdownloader
     restart: unless-stopped
     ports:
-      - '${HOST_PORT:-8787}:8787'
+      - '${HOST_BIND:-127.0.0.1}:${HOST_PORT:-8787}:8787'
     environment:
       - PORT=8787
       - HOST=0.0.0.0

@@ -409,7 +409,7 @@ describe('HTTP endpoints', () => {
     assert.ok(sawCookies.some((c) => c.includes('buvid3=TEST-BUVID3')))
   })
 
-  it('/api/download respects PUBLIC_BASE_URL and X-Forwarded-* headers', async () => {
+  it('/api/download respects PUBLIC_BASE_URL, X-Forwarded-*, and Cloudflare Tunnel headers', async () => {
     const { fetcher } = createMockFetcher()
     const app = createApp({ fetcher })
 
@@ -418,13 +418,41 @@ describe('HTTP endpoints', () => {
       {
         headers: {
           'X-Forwarded-Proto': 'https',
-          'X-Forwarded-Host': 'nas.wzszz.top',
+          'X-Forwarded-Host': 'bd.fwqaaq.com',
         },
       },
     )
     assert.equal(forwardedRes.status, 200)
     assert.ok(
-      (await forwardedRes.text()).startsWith('https://nas.wzszz.top/api/proxy?'),
+      (await forwardedRes.text()).startsWith('https://bd.fwqaaq.com/api/proxy?'),
+    )
+
+    // cloudflared Tunnel passes Host + X-Forwarded-Proto without X-Forwarded-Host
+    const tunnelProtoRes = await app.request(
+      'http://bd.fwqaaq.com/api/download?bilibili=BV1q3yyzUEiD',
+      {
+        headers: {
+          'X-Forwarded-Proto': 'https',
+        },
+      },
+    )
+    assert.equal(tunnelProtoRes.status, 200)
+    assert.ok(
+      (await tunnelProtoRes.text()).startsWith('https://bd.fwqaaq.com/api/proxy?'),
+    )
+
+    // CF-Visitor fallback when X-Forwarded-Proto is absent
+    const cfVisitorRes = await app.request(
+      'http://bd.fwqaaq.com/api/download?bilibili=BV1q3yyzUEiD',
+      {
+        headers: {
+          'CF-Visitor': '{"scheme":"https"}',
+        },
+      },
+    )
+    assert.equal(cfVisitorRes.status, 200)
+    assert.ok(
+      (await cfVisitorRes.text()).startsWith('https://bd.fwqaaq.com/api/proxy?'),
     )
 
     const envRes = await app.request(
@@ -435,12 +463,12 @@ describe('HTTP endpoints', () => {
           'X-Forwarded-Host': 'ignored.example',
         },
       },
-      { PUBLIC_BASE_URL: 'https://custom.wzszz.top:8443/prefix' },
+      { PUBLIC_BASE_URL: 'https://custom.fwqaaq.com:8443/prefix' },
     )
     assert.equal(envRes.status, 200)
     assert.ok(
       (await envRes.text()).startsWith(
-        'https://custom.wzszz.top:8443/api/proxy?',
+        'https://custom.fwqaaq.com:8443/api/proxy?',
       ),
     )
   })
@@ -458,7 +486,7 @@ describe('HTTP endpoints', () => {
     }
     const app = createApp({ shortcutStore: store })
 
-    const pageRes = await app.request('http://nas.wzszz.top:8787/')
+    const pageRes = await app.request('https://bd.fwqaaq.com/')
     assert.equal(pageRes.status, 200)
     assert.match(pageRes.headers.get('content-type') ?? '', /text\/html/)
     const html = await pageRes.text()
@@ -470,11 +498,11 @@ describe('HTTP endpoints', () => {
     assert.ok(html.includes('value="112"'))
     assert.ok(html.includes('value="116"'))
     assert.ok(html.includes('value="120"'))
-    assert.ok(html.includes('http://nas.wzszz.top:8787/api/shortcut'))
+    assert.ok(html.includes('https://bd.fwqaaq.com/api/shortcut'))
     assert.ok(html.includes('6baca692067a48ea98766d4fc81531d3'))
     assert.equal(html.includes('<script>alert(1)</script>'), false)
 
-    const healthRes = await app.request('http://nas.wzszz.top:8787/api/health')
+    const healthRes = await app.request('https://bd.fwqaaq.com/api/health')
     assert.equal(healthRes.status, 200)
     const healthJson = (await healthRes.json()) as {
       status: string
@@ -495,7 +523,7 @@ describe('HTTP endpoints', () => {
     }
     const app = createApp({ shortcutStore: store })
 
-    const getRes = await app.request('http://nas.wzszz.top:8787/api/shortcut')
+    const getRes = await app.request('https://bd.fwqaaq.com/api/shortcut')
     assert.equal(getRes.status, 200)
     const getJson = (await getRes.json()) as {
       version: string
@@ -504,24 +532,28 @@ describe('HTTP endpoints', () => {
       updatePageUrl: string
       changelog: string
     }
-    assert.equal(getJson.version, '3.0.1')
-    assert.equal(getJson.build, 6)
-    assert.equal(getJson.apiBaseUrl, 'http://nas.wzszz.top:8787')
-    assert.equal(getJson.updatePageUrl, 'http://nas.wzszz.top:8787/')
+    assert.equal(getJson.version, '3.0.2')
+    assert.equal(getJson.build, 7)
+    assert.equal(getJson.apiBaseUrl, 'https://bd.fwqaaq.com')
+    assert.equal(getJson.updatePageUrl, 'https://bd.fwqaaq.com/')
     assert.ok(getJson.changelog.includes('1. '))
 
     const overrideGetRes = await app.request(
-      'http://nas.wzszz.top:8787/api/shortcut',
+      'https://bd.fwqaaq.com/api/shortcut',
       {},
       { SHORTCUT_API_BASE_URL: 'https://edge.example.com/custom-path' },
     )
     assert.equal(overrideGetRes.status, 200)
-    const overrideJson = (await overrideGetRes.json()) as { apiBaseUrl: string }
+    const overrideJson = (await overrideGetRes.json()) as {
+      apiBaseUrl: string
+      updatePageUrl: string
+    }
     assert.equal(overrideJson.apiBaseUrl, 'https://edge.example.com')
+    assert.equal(overrideJson.updatePageUrl, 'https://edge.example.com/')
 
     // No ADMIN_TOKEN configured -> 403
     const noSecretRes = await app.request(
-      'http://nas.wzszz.top:8787/api/shortcut',
+      'https://bd.fwqaaq.com/api/shortcut',
       {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -532,7 +564,7 @@ describe('HTTP endpoints', () => {
 
     // Wrong ADMIN_TOKEN -> 401
     const wrongSecretRes = await app.request(
-      'http://nas.wzszz.top:8787/api/shortcut',
+      'https://bd.fwqaaq.com/api/shortcut',
       {
         method: 'PUT',
         headers: {
@@ -547,7 +579,7 @@ describe('HTTP endpoints', () => {
 
     // Unsafe javascript: URL -> 400
     const badUrlRes = await app.request(
-      'http://nas.wzszz.top:8787/api/shortcut',
+      'https://bd.fwqaaq.com/api/shortcut',
       {
         method: 'PUT',
         headers: {
@@ -565,7 +597,7 @@ describe('HTTP endpoints', () => {
 
     // Valid update -> 200 and reflected on subsequent GET / & GET /api/shortcut
     const okRes = await app.request(
-      'http://nas.wzszz.top:8787/api/shortcut',
+      'https://bd.fwqaaq.com/api/shortcut',
       {
         method: 'PUT',
         headers: {
@@ -575,7 +607,7 @@ describe('HTTP endpoints', () => {
         body: JSON.stringify({
           ...current,
           version: '3.1.0',
-          build: 6,
+          build: 8,
           updatedAt: '2026-11-29',
           icloudUrl: 'https://www.icloud.com/shortcuts/11112222333344445555666677778888',
           notes: ['支持全新快捷指令检查更新'],
@@ -585,20 +617,20 @@ describe('HTTP endpoints', () => {
     )
     assert.equal(okRes.status, 200)
 
-    const updatedGet = await app.request('http://nas.wzszz.top:8787/api/shortcut')
+    const updatedGet = await app.request('https://bd.fwqaaq.com/api/shortcut')
     const updatedJson = (await updatedGet.json()) as {
       version: string
       build: number
       icloudUrl: string
     }
     assert.equal(updatedJson.version, '3.1.0')
-    assert.equal(updatedJson.build, 6)
+    assert.equal(updatedJson.build, 8)
     assert.equal(
       updatedJson.icloudUrl,
       'https://www.icloud.com/shortcuts/11112222333344445555666677778888',
     )
 
-    const updatedPage = await (await app.request('http://nas.wzszz.top:8787/')).text()
+    const updatedPage = await (await app.request('https://bd.fwqaaq.com/')).text()
     assert.ok(updatedPage.includes('v3.1.0'))
     assert.ok(updatedPage.includes('11112222333344445555666677778888'))
   })
@@ -1152,7 +1184,7 @@ describe('HTTP endpoints', () => {
         STRIPE_VIP_ENTITLEMENT: 'pro',
       }
 
-      const pageRes = await app.request('http://nas.wzszz.top:8787/', {}, gateEnv)
+      const pageRes = await app.request('https://bd.fwqaaq.com/', {}, gateEnv)
       assert.equal(pageRes.status, 200)
       const html = await pageRes.text()
       assert.ok(html.includes('id="panelWeb"'))
@@ -1168,7 +1200,7 @@ describe('HTTP endpoints', () => {
       assert.ok(html.includes('https://stripe.example.com/p/icloud-bilibili-downloader/portal'))
 
       const dlRes = await app.request(
-        'http://nas.wzszz.top:8787/api/download',
+        'https://bd.fwqaaq.com/api/download',
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
