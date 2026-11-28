@@ -6,15 +6,15 @@ import {
 } from 'node:fs'
 import { resolve } from 'node:path'
 import { serve } from '@hono/node-server'
-import { createNodeDashMuxer } from '../src/dash-muxer.ts'
-import { createApp } from '../src/index.ts'
-import {
-  DEFAULT_SHORTCUT_CONFIG,
+import type { createNodeDashMuxer } from '../src/dash-muxer.ts'
+import type { createApp } from '../src/index.ts'
+import type {
   parseShortcutConfigJson,
-  type ShortcutConfig,
-  type ShortcutStore,
+  ShortcutConfig,
+  ShortcutStore,
 } from '../src/shortcut.ts'
 import { parseDotEnv, RUNTIME_ENV_KEYS } from './env-parser.ts'
+import { resolveCompiledSrcBase } from './runtime-loader.ts'
 
 function loadLocalEnv(): Record<string, string> {
   const env: Record<string, string> = {}
@@ -31,14 +31,28 @@ function loadLocalEnv(): Record<string, string> {
   return env
 }
 
+const srcBase = resolveCompiledSrcBase(import.meta.url)
+const [dashMuxerMod, appMod, shortcutMod] = (await Promise.all([
+  import(new URL('dash-muxer.js', srcBase).href),
+  import(new URL('index.js', srcBase).href),
+  import(new URL('shortcut.js', srcBase).href),
+])) as [
+  { createNodeDashMuxer: typeof createNodeDashMuxer },
+  { createApp: typeof createApp },
+  {
+    DEFAULT_SHORTCUT_CONFIG: ShortcutConfig
+    parseShortcutConfigJson: typeof parseShortcutConfigJson
+  },
+]
+
 const shortcutFilePath = resolve(process.cwd(), 'shortcut.json')
 
 const shortcutStore: ShortcutStore = {
   load(): ShortcutConfig {
     if (!existsSync(shortcutFilePath)) {
-      return DEFAULT_SHORTCUT_CONFIG
+      return shortcutMod.DEFAULT_SHORTCUT_CONFIG
     }
-    return parseShortcutConfigJson(readFileSync(shortcutFilePath, 'utf8'))
+    return shortcutMod.parseShortcutConfigJson(readFileSync(shortcutFilePath, 'utf8'))
   },
   save(config: ShortcutConfig) {
     const tmpPath = `${shortcutFilePath}.tmp`
@@ -48,10 +62,10 @@ const shortcutStore: ShortcutStore = {
 }
 
 const localEnv = loadLocalEnv()
-const dashMuxer = createNodeDashMuxer({
+const dashMuxer = dashMuxerMod.createNodeDashMuxer({
   ffmpegPath: localEnv.FFMPEG_PATH,
 })
-const app = createApp({ shortcutStore, dashMuxer })
+const app = appMod.createApp({ shortcutStore, dashMuxer })
 const port = Number(process.env.PORT ?? '8787')
 const hostname = process.env.HOST ?? '0.0.0.0'
 

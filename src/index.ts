@@ -29,7 +29,7 @@ import {
   type StripeGateEnv,
   type StripeLicenseClient,
 } from './stripe-guard.ts'
-import { renderShortcutPage } from './ui.ts'
+import { renderShortcutPage } from './ui/index.tsx'
 
 export type AppEnv = {
   Bindings: ShortcutEnvOverrides &

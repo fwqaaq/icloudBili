@@ -154,21 +154,28 @@ case "$DEPLOY_HEALTH_TIMEOUT" in
 esac
 
 if [ "$CLI_SKIP_CHECK" = false ]; then
-  log_info "运行本地 TypeScript 类型检查与单元测试..."
+  log_info "运行本地构建、TypeScript 类型检查与单元测试..."
   if command -v pnpm >/dev/null 2>&1; then
     pnpm run typecheck
     pnpm test
   else
+    node scripts/build.ts
     ./node_modules/.bin/tsc --noEmit
-    node --test tests/*.test.ts
+    ./node_modules/.bin/tsc -p tsconfig.client.json --noEmit
+    node --test dist/tests/*.test.js
   fi
 else
   log_warn "已跳过本地类型检查与单元测试（--skip-check）"
+  if [ -x "$ROOT_DIR/node_modules/.bin/tsc" ]; then
+    log_info "构建服务端与前端产物（dist/）..."
+    node "$ROOT_DIR/scripts/build.ts"
+  fi
 fi
 
 EXCLUDES=(
   ".git"
   "node_modules"
+  ".tmp-client"
   ".wrangler"
   ".env"
   ".env.*"

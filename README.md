@@ -143,9 +143,10 @@ pnpm dev:deno
 pnpm dev
 ```
 
-执行 TypeScript 类型检查与单元测试：
+执行前端资源构建、TypeScript 类型检查与单元测试：
 
 ```bash
+pnpm build
 pnpm typecheck
 pnpm test
 ```
@@ -256,10 +257,10 @@ curl -L -o video_p2.mp4 \
 
 ### 网页引导与热更新
 
-访问部署地址根路径 `GET /` 即可打开响应式引导页（实现位于 [src/ui.ts](src/ui.ts)）：
+访问部署地址根路径 `GET /` 即可打开基于 `hono/jsx`（`.tsx` 组件、`styles.css` 与强类型 `client.browser.ts`）构建的双页签页面（入口位于 [src/ui/index.tsx](src/ui/index.tsx)）：
 
-- **一键获取与覆盖更新**：展示版本号与更新要点，提示老用户在系统弹窗中选择“替换”以保留原快捷指令名称直接升级。
-- **折叠式在线测试面板**：可直接粘贴分享文案、短链或 `BV` 号，测试代理直链生成或直接触发浏览器下载 MP4。
+- **网页在线下载（默认首页）**：支持粘贴 B 站分享文案、短链或 `BV` 号，切换清晰度网格（免费 `1080P/720P/480P` 与 Pro `4K/1080P60/1080P+`），支持在线试播、分 P 选择、直接下载 MP4 以及 Stripe 授权码激活与 `402` 购买引导。
+- **Apple 快捷指令分发与升级引导**：展示版本号与更新要点，提示老用户在系统弹窗中选择“替换”以保留原快捷指令名称直接升级。
 - **在线管理更新弹窗**：在 `.env` 中配置 `ADMIN_TOKEN` 并使用 Node.js / Deno / Docker 运行时，可点击页脚“管理更新”按钮直接编辑并持久化 [shortcut.json](shortcut.json)。
 
 ### Cherri 源码与编译

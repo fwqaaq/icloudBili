@@ -4,9 +4,10 @@ import { resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { serve } from '@hono/node-server'
-import { createNodeDashMuxer } from '../src/dash-muxer.ts'
-import { createApp } from '../src/index.ts'
+import type { createNodeDashMuxer } from '../src/dash-muxer.ts'
+import type { createApp } from '../src/index.ts'
 import { parseDotEnv, RUNTIME_ENV_KEYS } from './env-parser.ts'
+import { resolveCompiledSrcBase } from './runtime-loader.ts'
 
 function loadEnvWithoutPaywall(): Record<string, string> {
   const env: Record<string, string> = {}
@@ -101,12 +102,21 @@ async function main() {
   console.log(`[1/4] 检测本机到 Bilibili 接口的网络连通性（目标: ${targetVideo}）...`)
   await preflightBilibiliNetwork()
 
+  const srcBase = resolveCompiledSrcBase(import.meta.url)
+  const [dashMuxerMod, appMod] = (await Promise.all([
+    import(new URL('dash-muxer.js', srcBase).href),
+    import(new URL('index.js', srcBase).href),
+  ])) as [
+    { createNodeDashMuxer: typeof createNodeDashMuxer },
+    { createApp: typeof createApp },
+  ]
+
   const env = loadEnvWithoutPaywall()
-  const dashMuxer = createNodeDashMuxer({ ffmpegPath: env.FFMPEG_PATH })
+  const dashMuxer = dashMuxerMod.createNodeDashMuxer({ ffmpegPath: env.FFMPEG_PATH })
   const ffmpegOk = await dashMuxer.isAvailable()
   console.log(`[2/4] 环境自检: ffmpeg=${ffmpegOk ? '可用' : '不可用'}, SESSION=${env.SESSION ? '已配置' : '未配置'}`)
 
-  const app = createApp({ dashMuxer })
+  const app = appMod.createApp({ dashMuxer })
   let resolveOrigin!: (url: string) => void
   const originPromise = new Promise<string>((r) => {
     resolveOrigin = r
